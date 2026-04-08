@@ -32,6 +32,41 @@ st.markdown("""
     #MainMenu, footer, header   { visibility: hidden; }
     .stDeployButton             { display: none; }
     div[data-testid="stToolbar"]{ display: none; }
+
+    /* ── FIX 2: Mobile-responsive header ── */
+    .du-header {
+        background: linear-gradient(135deg, #1a1f4e 0%, #2e3891 100%);
+        padding: 2.5rem 3rem;
+        border-radius: 16px;
+        margin-bottom: 2rem;
+        text-align: center;
+    }
+    .du-header h1 {
+        font-family: Georgia, serif;
+        color: white;
+        font-size: 2.4rem;
+        margin: 0;
+        line-height: 1.3;
+    }
+    .du-header p {
+        color: #a8b4ff;
+        margin: 0.5rem 0 0;
+        font-size: 1rem;
+    }
+
+    @media (max-width: 768px) {
+        .du-header {
+            padding: 1.6rem 1.2rem;
+            border-radius: 12px;
+            margin-bottom: 1.2rem;
+        }
+        .du-header h1 {
+            font-size: 1.45rem;
+        }
+        .du-header p {
+            font-size: 0.85rem;
+        }
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -54,7 +89,7 @@ BADGE_STYLE = {
 }
 
 
-# ── PDF Parsing
+# ── PDF Parsing (core logic unchanged)
 
 def get_grade_col_positions(words, page_height):
     grade_cols = {}
@@ -130,18 +165,29 @@ def analyze_paper(pdf_bytes, paper_code):
     return dict(grade_count), sum(grade_count.values())
 
 
-# ── Full HTML Table (rendered via components.html) 
+# ── FIX 4: Check if PDF has extractable/searchable text ──────────────────────
+
+def is_pdf_searchable(pdf_bytes):
+    """Returns True if PDF contains extractable text (not a scanned image PDF)."""
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        for page in pdf.pages:
+            words = page.extract_words()
+            if words:
+                return True
+    return False
+
+
+# ── FIX 3: Bar column removed from grade table ───────────────────────────────
 
 def render_grade_table(paper_code, grade_count, total):
     """
     Uses st.components.v1.html() — renders raw HTML in iframe.
-    This ALWAYS works, unlike st.markdown which can mangle complex HTML.
+    Bar column has been removed as it is not needed.
     """
     rows_html = ""
     for i, grade in enumerate(TABLE_GRADES):
         count  = grade_count.get(grade, 0)
         pct    = (count / total * 100) if total > 0 else 0
-        bar    = "█" * int(pct / 4)
         bg     = "#f8f9ff" if i % 2 == 0 else "#ffffff"
         bg_b, fg_b = BADGE_STYLE[grade]
 
@@ -155,8 +201,6 @@ def render_grade_table(paper_code, grade_count, total):
                      background:{bg};font-weight:600;font-size:1rem;">{count}</td>
           <td style="padding:11px 20px;text-align:center;border-bottom:1px solid #eef0f8;
                      background:{bg};color:#555;">{pct:.1f}%</td>
-          <td style="padding:11px 20px;border-bottom:1px solid #eef0f8;
-                     background:{bg};color:#4472C4;letter-spacing:1px;font-size:0.85rem;">{bar}</td>
         </tr>"""
 
     html = f"""
@@ -180,8 +224,6 @@ def render_grade_table(paper_code, grade_count, total):
                        font-size:0.8rem;letter-spacing:0.6px;text-transform:uppercase;font-weight:600;">Count</th>
             <th style="background:#1a1f4e;color:white;padding:12px 20px;text-align:center;
                        font-size:0.8rem;letter-spacing:0.6px;text-transform:uppercase;font-weight:600;">Percentage</th>
-            <th style="background:#1a1f4e;color:white;padding:12px 20px;text-align:left;
-                       font-size:0.8rem;letter-spacing:0.6px;text-transform:uppercase;font-weight:600;">Bar</th>
           </tr>
         </thead>
         <tbody>
@@ -190,7 +232,6 @@ def render_grade_table(paper_code, grade_count, total):
             <td style="padding:12px 20px;background:#e8eaff;font-weight:700;font-size:1rem;">Total</td>
             <td style="padding:12px 20px;background:#e8eaff;text-align:center;font-weight:700;font-size:1rem;">{total}</td>
             <td style="padding:12px 20px;background:#e8eaff;text-align:center;font-weight:700;font-size:1rem;">100%</td>
-            <td style="padding:12px 20px;background:#e8eaff;"></td>
           </tr>
         </tbody>
       </table>
@@ -242,6 +283,7 @@ def alert(msg, kind="success"):
         "success": ("#d4edda", "#155724"),
         "error":   ("#f8d7da", "#721c24"),
         "info":    ("#d1ecf1", "#0c5460"),
+        "warning": ("#fff3cd", "#856404"),
     }
     bg, fg = colors[kind]
     st.markdown(
@@ -251,9 +293,9 @@ def alert(msg, kind="success"):
     )
 
 
-# ── Excel Generator ────────────────────────────────────────────────────────────
+# ── Excel Generator (FIX 1: uses course_name in title) ────────────────────────
 
-def generate_excel(all_results):
+def generate_excel(all_results, course_name=""):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Grade Analysis"
@@ -272,8 +314,11 @@ def generate_excel(all_results):
             c.border = border
         return c
 
+    # FIX 1: Use course_name in Excel title
+    title_text = f"{course_name}  —  Result Analysis" if course_name.strip() else "Result Analysis"
+
     ws.merge_cells('A1:K1')
-    cell(1, 1, "B.Sc. (H) Mathematics  —  Result Analysis",
+    cell(1, 1, title_text,
          bold=True, size=13, align='center', bg='1F3864', fc='FFFFFF')
     ws.row_dimensions[1].height = 28
     ws.row_dimensions[2].height = 6
@@ -313,16 +358,11 @@ def generate_excel(all_results):
 
 def main():
 
-    # ── Header ──
+    # ── FIX 2: Responsive header using CSS class ──
     st.markdown("""
-    <div style="background:linear-gradient(135deg,#1a1f4e 0%,#2e3891 100%);
-                padding:2.5rem 3rem;border-radius:16px;margin-bottom:2rem;text-align:center;">
-        <h1 style="font-family:Georgia,serif;color:white;font-size:2.4rem;margin:0;">
-            🎓 DU Result Analysis Tool
-        </h1>
-        <p style="color:#a8b4ff;margin:0.5rem 0 0;font-size:1rem;">
-            University of Delhi — Paper-wise Result Analyzer
-        </p>
+    <div class="du-header">
+        <h1>🎓 DU Result Analysis Tool</h1>
+        <p>University of Delhi — Paper-wise Result Analyzer</p>
     </div>
     """, unsafe_allow_html=True)
 
@@ -333,14 +373,27 @@ def main():
         st.session_state.pdf_bytes = None
     if 'pdf_name' not in st.session_state:
         st.session_state.pdf_name = None
+    # FIX 1: course_name in session state
+    if 'course_name' not in st.session_state:
+        st.session_state.course_name = ""
 
     # ── Step 1: PDF Upload ──────────────────────────────────────────────────────
     section_heading("Step 1 — Upload Result PDF")
 
+    # FIX 4: Searchability note before upload
+    st.markdown(
+        '<div style="background:#fff8e1;border-left:4px solid #f9a825;border-radius:6px;'
+        'padding:0.7rem 1rem;margin-bottom:0.8rem;font-size:0.9rem;color:#5a4000;">'
+        '⚠️ <b>Important:</b> Please upload a <b>searchable (text-based / digital) PDF</b> only. '
+        'Scanned PDFs or image-based PDFs where you cannot select/copy text will not work correctly.'
+        '</div>',
+        unsafe_allow_html=True
+    )
+
     uploaded = st.file_uploader(
         "Please drag or browse the DU Result PDF here.",
         type=['pdf'],
-        help=" Please upload the official result PDF of University of Delhi"
+        help="Please upload the official result PDF of University of Delhi (must be searchable/text-based)"
     )
     if uploaded:
         st.session_state.pdf_bytes = uploaded.read()
@@ -349,9 +402,22 @@ def main():
     if st.session_state.pdf_bytes:
         alert(f"✅ PDF loaded: <b>{st.session_state.pdf_name}</b>", "success")
 
-    # ── Step 2: Paper Code ──────────────────────────────────────────────────────
+    # ── FIX 1: Step 1.5 — Course Name Input (after PDF, before Paper Code) ─────
     if st.session_state.pdf_bytes:
-        section_heading("Step 2 — Enter Paper Code")
+        section_heading("Step 2 — Enter Course Name")
+
+        course_name_input = st.text_input(
+            "Which course result do you want to analyze?",
+            placeholder="e.g. B.Sc. (H) Mathematics, B.A. (H) Economics, B.Com (H)...",
+            value=st.session_state.course_name,
+            key="course_name_input"
+        )
+        if course_name_input != st.session_state.course_name:
+            st.session_state.course_name = course_name_input
+
+    # ── Step 2 → now Step 3: Paper Code ────────────────────────────────────────
+    if st.session_state.pdf_bytes:
+        section_heading("Step 3 — Enter Paper Code")
 
         col_inp, col_btn = st.columns([3, 1])
         with col_inp:
@@ -374,7 +440,20 @@ def main():
                 with st.spinner(f"'{code}' analyzing..."):
                     grade_count, total = analyze_paper(st.session_state.pdf_bytes, code)
                 if total == 0:
-                    alert(f"❌ Paper code <b>{code}</b> not found. Please check again.", "error")
+                    # FIX 4: Distinguish between scanned PDF and genuinely missing paper code
+                    if not is_pdf_searchable(st.session_state.pdf_bytes):
+                        alert(
+                            "⚠️ <b>Scanned / Non-searchable PDF Detected.</b> "
+                            "This PDF appears to be image-based and text cannot be extracted from it. "
+                            "Please upload a <b>searchable (printed/digital/text-based) PDF</b> and try again.",
+                            "error"
+                        )
+                    else:
+                        alert(
+                            f"❌ Paper code <b>{code}</b> not found in the PDF. "
+                            "Please double-check the paper code and try again.",
+                            "error"
+                        )
                 else:
                     st.session_state.all_results.append((code, grade_count, total))
                     st.rerun()
@@ -383,32 +462,39 @@ def main():
     if st.session_state.all_results:
         section_heading("Results")
 
-        # Analyzed code tags
+        # FIX 5: Show most recently analyzed code first in the tags row
         tags = " ".join([
             f'<span style="display:inline-block;background:#e8eaff;color:#2e3891;'
             f'border-radius:20px;padding:4px 14px;font-size:0.85rem;font-weight:600;margin:3px;">'
             f'{r[0]}</span>'
-            for r in st.session_state.all_results
+            for r in reversed(st.session_state.all_results)
         ])
         st.markdown(f'<div style="margin-bottom:1.5rem;">Analyzed: {tags}</div>',
                     unsafe_allow_html=True)
 
-        # Each result stacked
-        for idx, (code, grade_count, total) in enumerate(st.session_state.all_results):
+        # FIX 5: Iterate in reversed order — most recent result displayed at top
+        for idx, (code, grade_count, total) in enumerate(reversed(st.session_state.all_results)):
 
-            # Divider
+            # Divider between results
             if idx > 0:
                 st.markdown(
                     "<hr style='border:none;border-top:2px solid #e8eaf0;margin:2rem 0;'>",
                     unsafe_allow_html=True
                 )
 
-            # Result header bar
+            # FIX 1: Show course name in result header bar
+            course_label = st.session_state.course_name.strip()
+            course_display = (
+                f'<span style="color:#c8d0ff;font-size:0.85rem;margin-left:0.8rem;">'
+                f'| {course_label}</span>'
+            ) if course_label else ""
+
             st.markdown(
                 f'<div style="background:linear-gradient(135deg,#1a1f4e,#2e3891);'
                 f'border-radius:12px;padding:0.9rem 1.5rem;margin-bottom:1rem;">'
                 f'<span style="color:white;font-size:1.15rem;font-weight:600;'
                 f'font-family:Georgia,serif;">📊 {code}</span>'
+                f'{course_display}'
                 f'<span style="color:#a8b4ff;font-size:0.9rem;margin-left:1rem;">'
                 f'{total} students</span></div>',
                 unsafe_allow_html=True
@@ -438,7 +524,7 @@ def main():
         with col_dl:
             st.download_button(
                 label="⬇️  Download Combined Excel",
-                data=generate_excel(st.session_state.all_results),
+                data=generate_excel(st.session_state.all_results, st.session_state.course_name),
                 file_name=f"grade_analysis_{codes_str}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True,
@@ -449,6 +535,7 @@ def main():
                 st.session_state.all_results = []
                 st.session_state.pdf_bytes   = None
                 st.session_state.pdf_name    = None
+                st.session_state.course_name = ""
                 st.rerun()
 
     # ── Footer ─────────────────────────────────────────────────────────────────
